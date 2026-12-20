@@ -7,7 +7,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from calamus.tabs import LARGE_FILE_SIZE_BYTES, FileTooLargeError
+from calamus.tabs import (
+    LARGE_FILE_SIZE_BYTES,
+    FileTooLargeError,
+    GioFileMonitor,
+    _disk_signature,
+)
 
 # ---------------------------------------------------------------------------
 # FileTooLargeError
@@ -28,6 +33,112 @@ def test_file_too_large_error_attributes():
     assert err.limit == LARGE_FILE_SIZE_BYTES
 
 
+def test_disk_signature_tracks_content_change(tmp_path):
+    path = tmp_path / "document.md"
+    path.write_text("before", encoding="utf-8")
+    before = _disk_signature(str(path))
+
+    path.write_text("after content", encoding="utf-8")
+    after = _disk_signature(str(path))
+
+    assert before is not None
+    assert after is not None
+    assert after != before
+
+
+def test_file_monitor_acknowledges_external_change(tmp_path):
+    path = tmp_path / "document.md"
+    path.write_text("new content", encoding="utf-8")
+    monitor = GioFileMonitor.__new__(GioFileMonitor)
+    monitor._path = str(path)
+    monitor._disk_signature = (1, 1)
+    old_signature = monitor._disk_signature
+
+    monitor.acknowledge()
+
+    assert monitor._disk_signature != old_signature
+
+
+def test_file_monitor_check_calls_callback_for_new_signature(tmp_path):
+    path = tmp_path / "document.md"
+    path.write_text("new content", encoding="utf-8")
+    owner = MagicMock()
+    callback = MagicMock()
+    monitor = GioFileMonitor.__new__(GioFileMonitor)
+    monitor._path = str(path)
+    monitor._disk_signature = (1, 1)
+    monitor._callback = callback
+    monitor._owner = owner
+
+    assert monitor.check_external_change() is True
+    callback.assert_called_once_with(owner)
+
+
+def test_file_monitor_check_ignores_current_signature(tmp_path):
+    path = tmp_path / "document.md"
+    path.write_text("current", encoding="utf-8")
+    callback = MagicMock()
+    monitor = GioFileMonitor.__new__(GioFileMonitor)
+    monitor._path = str(path)
+    monitor._disk_signature = _disk_signature(str(path))
+    monitor._callback = callback
+    monitor._owner = MagicMock()
+
+    assert monitor.check_external_change() is False
+    callback.assert_not_called()
+
+
+class TestAdwTabManagerExternalChange:
+    def _make_mock_manager(self, tab):
+        from calamus.tabs import AdwTabManager
+
+        mgr = object.__new__(AdwTabManager)
+        mgr._window = MagicMock()
+        mgr._tab_view = MagicMock()
+        mgr._pages = {MagicMock(): tab}
+        mgr._pending_external_change_tabs = {tab}
+        mgr._notify_title_changed = MagicMock()
+        mgr._show_file_too_large_dialog = MagicMock()
+        return mgr
+
+    def test_cancel_acknowledges_and_does_not_reload(self, tmp_path):
+        from calamus.tabs import AdwTabManager
+
+        path = tmp_path / "document.md"
+        path.write_text("external", encoding="utf-8")
+        tab = MagicMock()
+        tab.file_path = str(path)
+        tab.modified = True
+        tab.acknowledge_external_change = MagicMock()
+        tab.reload = MagicMock()
+        mgr = self._make_mock_manager(tab)
+
+        AdwTabManager._on_external_change_response(mgr, tab, "cancel")
+
+        tab.acknowledge_external_change.assert_called_once_with()
+        tab.reload.assert_not_called()
+        assert tab not in mgr._pending_external_change_tabs
+
+    def test_reload_reloads_and_refreshes_title(self, tmp_path):
+        from calamus.tabs import AdwTabManager
+
+        path = tmp_path / "document.md"
+        path.write_text("external", encoding="utf-8")
+        tab = MagicMock()
+        tab.file_path = str(path)
+        tab.title = "document.md"
+        tab.reload = MagicMock()
+        tab.acknowledge_external_change = MagicMock()
+        mgr = self._make_mock_manager(tab)
+        page = next(iter(mgr._pages))
+
+        AdwTabManager._on_external_change_response(mgr, tab, "reload")
+
+        tab.reload.assert_called_once_with()
+        page.set_title.assert_called_once_with(tab.title)
+        mgr._notify_title_changed.assert_called_once_with()
+
+
 # ---------------------------------------------------------------------------
 # EditorTab.load_file — size gate (no GTK required, mocked)
 # ---------------------------------------------------------------------------
@@ -46,6 +157,7 @@ class TestEditorTabLargeFileSafetyNet:
         tab = EditorTab.__new__(EditorTab)
         tab._file_path = None
         tab._modified = False
+        tab._file_monitor = MagicMock()
         tab.editor = MagicMock()
         tab.preview = MagicMock()
         return tab
