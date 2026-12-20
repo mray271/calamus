@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from abc import ABC, abstractmethod
 
@@ -25,10 +26,22 @@ from calamus.webkit_version import detect_webkit_version
 LARGE_FILE_SIZE_BYTES: int = 20 * 1024 * 1024  # 20 MB
 
 
-def _disk_signature(path: str) -> tuple[int, int] | None:
-    """Return a stable, lightweight signature for an on-disk file."""
+DiskSignature = bytes | tuple[int, int]
+
+
+def _disk_signature(path: str) -> DiskSignature | None:
+    """Return a signature that reflects file contents when practical.
+
+    Editor-sized files use a content digest, avoiding metadata-only false
+    positives and same-size/same-mtime false negatives. Files above Calamus'
+    load limit use size and modification time so an external change still
+    reaches the existing large-file warning without hashing an unbounded file.
+    """
     try:
         stat = os.stat(path)
+        if stat.st_size <= LARGE_FILE_SIZE_BYTES:
+            with open(path, "rb") as handle:
+                return hashlib.sha256(handle.read()).digest()
     except OSError:
         return None
     return (

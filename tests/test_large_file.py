@@ -50,6 +50,29 @@ def test_disk_signature_tracks_content_change(tmp_path):
     assert after != before
 
 
+def test_disk_signature_detects_same_size_same_mtime_content_change(tmp_path):
+    path = tmp_path / "document.md"
+    path.write_text("before", encoding="utf-8")
+    before = path.stat()
+    before_signature = _disk_signature(str(path))
+
+    path.write_text("change", encoding="utf-8")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    assert _disk_signature(str(path)) != before_signature
+
+
+def test_disk_signature_ignores_metadata_only_change(tmp_path):
+    path = tmp_path / "document.md"
+    path.write_text("unchanged", encoding="utf-8")
+    before = path.stat()
+    before_signature = _disk_signature(str(path))
+
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000))
+
+    assert _disk_signature(str(path)) == before_signature
+
+
 def test_file_monitor_acknowledges_external_change(tmp_path):
     path = tmp_path / "document.md"
     path.write_text("new content", encoding="utf-8")
