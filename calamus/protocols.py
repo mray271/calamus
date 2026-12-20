@@ -19,6 +19,8 @@ if TYPE_CHECKING:
     gi.require_version("Gtk", "4.0")
     from gi.repository import Gtk
 
+    from calamus.tabs import AbstractTab
+
 
 class HasGetActive(Protocol):
     """Structural protocol for toggle widgets with a boolean active state.
@@ -69,6 +71,14 @@ class HasWidget(Protocol):
 
     def get_widget(self) -> Gtk.Widget:
         """Return the underlying GTK widget for embedding in the UI."""
+        ...
+
+
+class ExternalChangeCallback(Protocol):
+    """Structural callback interface for disk-backed tab change notifications."""
+
+    def __call__(self, tab: "AbstractTab") -> None:
+        """Handle an external change observed for a tab."""
         ...
 
 

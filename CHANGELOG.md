@@ -7,8 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Calamus now detects when an open file is modified externally and shows a modal prompt (`File modified externally`) to Reload or Cancel; Reload refreshes editor/preview content from disk and warns when unsaved local edits would be discarded. Closes [#118](https://github.com/mray271/calamus/issues/118).
+
 ### Changed
 - GitHub Actions test workflows now target newer Python runtimes: `test.yml` runs the full suite on Python 3.14 and 3.15, while `compat.yml` runs the pure-Python matrix on 3.13, 3.14, and 3.15 and uses Python 3.14 for the fixed GTK container test jobs.
+- Refactored external file-change detection into an abstract file-monitor hierarchy with a concrete GIO implementation and a typed callback protocol to align with Calamus' object-oriented architecture.
 
 ## [0.10.3] - 2026-08-16
 
