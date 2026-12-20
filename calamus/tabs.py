@@ -76,6 +76,7 @@ class AbstractFileMonitor(ABC):
         self._callback = callback
 
     def set_path(self, path: str | None) -> None:
+        """Replace the monitored path and restart monitoring when enabled."""
         self.stop()
         self._path = path
         self._disk_signature = _disk_signature(path) if path is not None else None
@@ -98,6 +99,7 @@ class AbstractFileMonitor(ABC):
         self._stop_monitor()
 
     def acknowledge(self) -> None:
+        """Accept the current disk state as the new comparison baseline."""
         if self._path is not None:
             self._disk_signature = _disk_signature(self._path)
 
@@ -170,6 +172,7 @@ class GioFileMonitor(AbstractFileMonitor):
         _other_file: Gio.File | None,
         event_type: Gio.FileMonitorEvent,
     ) -> None:
+        """Debounce replacement-related events and schedule a content check."""
         if event_type not in (
             Gio.FileMonitorEvent.CHANGED,
             Gio.FileMonitorEvent.CHANGES_DONE_HINT,
@@ -194,6 +197,7 @@ class GioFileMonitor(AbstractFileMonitor):
         self._change_timer_id = GLib.timeout_add(150, self._on_change_debounce)
 
     def _on_change_debounce(self) -> bool:
+        """Check after event bursts settle, restarting invalidated monitors."""
         self._change_timer_id = None
         self.check_external_change()
         if self._restart_after_change:
@@ -798,6 +802,7 @@ class AdwTabManager(AbstractTabManager):
         self._reload_tab(tab)
 
     def _reload_tab(self, tab: AbstractTab) -> bool:
+        """Reload a tab after applying size limits and refresh its page title."""
         if tab.file_path is None:
             return False
         try:
@@ -854,6 +859,7 @@ class AdwTabManager(AbstractTabManager):
         self._notify_title_changed()
 
     def _on_external_change(self, tab: EditorTab) -> None:
+        """Present at most one external-change prompt for a given open tab."""
         if tab not in self._pages.values():
             return
         if tab in self._pending_external_change_tabs:
@@ -878,6 +884,7 @@ class AdwTabManager(AbstractTabManager):
         dialog.present(self._window)
 
     def _on_external_change_response(self, tab: EditorTab, response: str) -> None:
+        """Reload the tab or acknowledge disk state according to the response."""
         self._pending_external_change_tabs.discard(tab)
         if response != "reload":
             tab.acknowledge_external_change()
