@@ -5,7 +5,11 @@ from __future__ import annotations
 import os
 from unittest.mock import MagicMock, patch
 
+import gi
 import pytest
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio
 
 from calamus.tabs import (
     LARGE_FILE_SIZE_BYTES,
@@ -88,6 +92,65 @@ def test_file_monitor_check_ignores_current_signature(tmp_path):
     callback.assert_not_called()
 
 
+def test_file_monitor_detects_deleted_file(tmp_path):
+    path = tmp_path / "document.md"
+    path.write_text("before", encoding="utf-8")
+    owner = MagicMock()
+    callback = MagicMock()
+    monitor = GioFileMonitor.__new__(GioFileMonitor)
+    monitor._path = str(path)
+    monitor._disk_signature = _disk_signature(str(path))
+    monitor._callback = callback
+    monitor._owner = owner
+
+    path.unlink()
+
+    assert monitor.check_external_change() is True
+    callback.assert_called_once_with(owner)
+
+
+def test_file_monitor_detects_atomic_replace(tmp_path):
+    path = tmp_path / "document.md"
+    replacement = tmp_path / "document.md.tmp"
+    path.write_text("before", encoding="utf-8")
+    replacement.write_text("replacement", encoding="utf-8")
+    owner = MagicMock()
+    callback = MagicMock()
+    monitor = GioFileMonitor.__new__(GioFileMonitor)
+    monitor._path = str(path)
+    monitor._disk_signature = _disk_signature(str(path))
+    monitor._callback = callback
+    monitor._owner = owner
+
+    os.replace(replacement, path)
+
+    assert monitor.check_external_change() is True
+    callback.assert_called_once_with(owner)
+
+
+@pytest.mark.parametrize(
+    "event_type",
+    [
+        Gio.FileMonitorEvent.DELETED,
+        Gio.FileMonitorEvent.RENAMED,
+        Gio.FileMonitorEvent.MOVED,
+        Gio.FileMonitorEvent.MOVED_IN,
+        Gio.FileMonitorEvent.MOVED_OUT,
+    ],
+)
+def test_file_monitor_accepts_replacement_events(event_type):
+    monitor = GioFileMonitor.__new__(GioFileMonitor)
+    monitor._change_timer_id = None
+    monitor._restart_after_change = False
+
+    with patch("calamus.tabs.GLib.timeout_add", return_value=7) as timeout_add:
+        monitor._on_file_changed(MagicMock(), MagicMock(), MagicMock(), event_type)
+
+    timeout_add.assert_called_once_with(150, monitor._on_change_debounce)
+    assert monitor._change_timer_id == 7
+    assert monitor._restart_after_change is True
+
+
 class TestAdwTabManagerExternalChange:
     def _make_mock_manager(self, tab):
         from calamus.tabs import AdwTabManager
@@ -137,6 +200,18 @@ class TestAdwTabManagerExternalChange:
         tab.reload.assert_called_once_with()
         page.set_title.assert_called_once_with(tab.title)
         mgr._notify_title_changed.assert_called_once_with()
+
+    def test_preview_editability_does_not_disable_external_monitoring(self):
+        from calamus.tabs import AdwTabManager
+
+        tab = MagicMock()
+        manager = object.__new__(AdwTabManager)
+        manager._pages = {MagicMock(): tab}
+
+        AdwTabManager.set_all_editors_editable(manager, False)
+
+        tab.get_editor.return_value.set_editable.assert_called_once_with(False)
+        tab.set_external_monitoring_enabled.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

@@ -93,7 +93,7 @@ class AbstractFileMonitor(ABC):
         if self._path is None:
             return False
         signature = _disk_signature(self._path)
-        if signature is None or signature == self._disk_signature:
+        if signature == self._disk_signature:
             return False
         if self._callback is not None:
             # Concrete tabs pass themselves as the callback argument.
@@ -125,6 +125,7 @@ class GioFileMonitor(AbstractFileMonitor):
         self._owner = owner
         self._file_monitor: Gio.FileMonitor | None = None
         self._change_timer_id: int | None = None
+        self._restart_after_change = False
         self.start()
 
     def set_owner(self, owner: AbstractTab) -> None:
@@ -160,8 +161,21 @@ class GioFileMonitor(AbstractFileMonitor):
             Gio.FileMonitorEvent.CHANGED,
             Gio.FileMonitorEvent.CHANGES_DONE_HINT,
             Gio.FileMonitorEvent.CREATED,
+            Gio.FileMonitorEvent.DELETED,
+            Gio.FileMonitorEvent.RENAMED,
+            Gio.FileMonitorEvent.MOVED,
+            Gio.FileMonitorEvent.MOVED_IN,
+            Gio.FileMonitorEvent.MOVED_OUT,
         ):
             return
+        if event_type in (
+            Gio.FileMonitorEvent.DELETED,
+            Gio.FileMonitorEvent.RENAMED,
+            Gio.FileMonitorEvent.MOVED,
+            Gio.FileMonitorEvent.MOVED_IN,
+            Gio.FileMonitorEvent.MOVED_OUT,
+        ):
+            self._restart_after_change = True
         if self._change_timer_id is not None:
             GLib.source_remove(self._change_timer_id)
         self._change_timer_id = GLib.timeout_add(150, self._on_change_debounce)
@@ -169,6 +183,11 @@ class GioFileMonitor(AbstractFileMonitor):
     def _on_change_debounce(self) -> bool:
         self._change_timer_id = None
         self.check_external_change()
+        if self._restart_after_change:
+            self._restart_after_change = False
+            self._stop_monitor()
+            if self._enabled and self._path is not None:
+                self._start_monitor()
         return GLib.SOURCE_REMOVE
 
 
@@ -754,7 +773,6 @@ class AdwTabManager(AbstractTabManager):
         """Set the editable state of every open editor tab."""
         for tab in self._pages.values():
             tab.get_editor().set_editable(editable)
-            tab.set_external_monitoring_enabled(editable)
 
     def save_as_current(self, parent: Gtk.Window) -> None:
         dialog = Gtk.FileDialog.new()
